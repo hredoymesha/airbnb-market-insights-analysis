@@ -1,6 +1,6 @@
-borough,listings,average_price,median_price,average_availability,average_reviews_per_month,estimated_market_value
-Manhattan,800,169.72,140.0,112.84,0.84,32162420
-Brooklyn,769,116.58,98.0,101.31,0.95,23020277
-Queens,180,95.29,75.0,160.73,1.58,3231381
-Bronx,43,87.58,73.0,180.47,1.47,583776
-Staten Island,8,114.12,90.0,259.62,0.7,81083
+borough,listings,average_price,median_price,average_availability,pct_zero_availability,average_reviews_per_month
+Manhattan,800,169.72,140.0,112.84,37.38,0.84
+Brooklyn,769,116.58,98.0,101.31,40.18,0.95
+Queens,180,95.29,75.0,160.73,22.78,1.58
+Bronx,43,87.58,73.0,180.47,11.63,1.47
+Staten Island,8,114.12,90.0,259.62,12.5,0.7

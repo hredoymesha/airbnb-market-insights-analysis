@@ -1,19 +1,11 @@
-# Airbnb Market Insights
+# Airbnb listings in New York City: what the 2019 sample shows
 
-This project analyzes a cleaned sample of Airbnb listings to compare prices, availability, room types, and neighborhood-level patterns.
+Written by `src/analyze_airbnb_market.py` from `data/airbnb_listings_sample.csv` (1,800 listings).
 
-## Key Findings
-
-- Manhattan has the largest number of listings in the sample.
-- Manhattan has the highest average listing price at $170.
-- Entire home/apt has the strongest estimated market value in this sample.
-- Shared room has the highest average availability, which may indicate more open inventory or lower booking pressure.
-- Financial District in Manhattan has the highest median price among neighborhoods with at least 8 listings, at $230.
-
-## Business Interpretation
-
-This type of analysis can help a property host, analyst, or market researcher understand where listings are concentrated, how price differs by area, and how room type affects availability.
-
-## Method Note
-
-Estimated market value is calculated as `price * (365 - availability_365)`. It is not confirmed revenue. It is a simple comparison metric for a portfolio-style analysis.
+- Manhattan has the most listings (800), then Brooklyn (769).
+- Manhattan is the most expensive borough: $170 a night on average, median $140.
+- An entire home or apartment costs $187 a night on average, a private room $84.
+- 36% of listings show no free nights in the year ahead. That can mean fully booked, or a calendar the host has closed, so availability on its own says little about demand.
+- Among neighbourhoods with at least 8 listings, Financial District (Manhattan) has the highest median price, $230.
+- All 15 neighbourhoods at the top of that ranking are in Manhattan.
+- Few listings, so treat these averages as rough: Bronx (43), Staten Island (8), Shared room (48).

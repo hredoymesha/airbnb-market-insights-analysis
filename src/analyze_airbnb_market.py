@@ -1,212 +1,136 @@
+"""Summarise the New York City Airbnb sample: listing counts, prices and availability.
+
+Run it from anywhere:  python src/analyze_airbnb_market.py
+It rewrites the tables, the charts and insights.md in outputs/.
+"""
 from pathlib import Path
 
-import pandas as pd
-from PIL import Image, ImageDraw, ImageFont
+import matplotlib
 
+matplotlib.use("Agg")  # draw straight to files, no window needed
+import matplotlib.pyplot as plt
+import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_FILE = ROOT / "data" / "airbnb_listings_sample.csv"
 OUTPUT_DIR = ROOT / "outputs"
 
+MIN_LISTINGS = 8  # neighbourhoods with fewer listings are left out of the price ranking
+SMALL_GROUP = 50  # groups below this get a warning in insights.md
+BLUE = "#0f6fb4"
+GREY = "#607083"
 
-def load_font(size, bold=False):
-    candidates = [
-        "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf",
-        "Arial Bold.ttf" if bold else "Arial.ttf",
-        "LiberationSans-Bold.ttf" if bold else "LiberationSans-Regular.ttf",
+# the font that ships with matplotlib, so the charts look the same on every computer
+plt.rcParams["font.family"] = "DejaVu Sans"
+
+
+def load_listings(path=DATA_FILE):
+    df = pd.read_csv(path)
+    # a listing without a price cannot be compared with the others
+    return df[df["price"] > 0].copy()
+
+
+def summarise(df, by, **extra):
+    """One row per group: number of listings, what they cost and how open their calendars are."""
+    table = df.groupby(by).agg(
+        listings=("listing_id", "count"),
+        average_price=("price", "mean"),
+        median_price=("price", "median"),
+        average_availability=("availability_365", "mean"),
+        pct_zero_availability=("availability_365", lambda days: (days == 0).mean() * 100),
+        **extra,
+    )
+    return table.round(2).sort_values("listings", ascending=False)
+
+
+def top_neighbourhoods(df, min_listings=MIN_LISTINGS, top=15):
+    table = df.groupby(["borough", "neighbourhood"]).agg(
+        listings=("listing_id", "count"),
+        median_price=("price", "median"),
+        average_price=("price", "mean"),
+        average_availability=("availability_365", "mean"),
+        average_reviews_per_month=("reviews_per_month", "mean"),
+    )
+    table = table[table["listings"] >= min_listings].round(2)
+    return table.sort_values(["median_price", "listings"], ascending=False).head(top)
+
+
+def bar_chart(title, subtitle, values, path, counts=None, label="{:,.0f}"):
+    """Horizontal bars, largest at the top. With counts, each name carries its number of listings."""
+    values = values.sort_values()
+    names = list(values.index)
+    if counts is not None:
+        names = [f"{name} ({counts[name]:,})" for name in names]
+        subtitle += " Number of listings in brackets."
+    fig, ax = plt.subplots(figsize=(10, 5.6))
+    bars = ax.barh(names, values.to_numpy(), color=BLUE)
+    ax.bar_label(bars, labels=[label.format(v) for v in values], padding=6, fontweight="bold")
+    ax.set_title(title, loc="left", fontsize=17, fontweight="bold", pad=30)
+    ax.text(0, 1.03, subtitle, transform=ax.transAxes, color=GREY, fontsize=11)
+    ax.spines[["top", "right", "bottom"]].set_visible(False)
+    ax.xaxis.set_visible(False)
+    ax.tick_params(axis="y", length=0, labelsize=11)
+    ax.margins(x=0.12)
+    fig.tight_layout()
+    fig.savefig(path, dpi=130, metadata={"Software": None})
+    plt.close(fig)
+
+
+def write_insights(df, boroughs, rooms, hoods, path):
+    first, second = boroughs.index[0], boroughs.index[1]
+    dearest = boroughs["average_price"].idxmax()
+    home, private = rooms.loc["Entire home/apt"], rooms.loc["Private room"]
+    zero = (df["availability_365"] == 0).mean()
+    (hood_borough, hood), hood_row = hoods.index[0], hoods.iloc[0]
+    lines = [
+        "# Airbnb listings in New York City: what the 2019 sample shows",
+        "",
+        f"Written by `src/analyze_airbnb_market.py` from `data/airbnb_listings_sample.csv` ({len(df):,} listings).",
+        "",
+        f"- {first} has the most listings ({boroughs.loc[first, 'listings']:,}), then {second} "
+        f"({boroughs.loc[second, 'listings']:,}).",
+        f"- {dearest} is the most expensive borough: ${boroughs.loc[dearest, 'average_price']:,.0f} a night on average, "
+        f"median ${boroughs.loc[dearest, 'median_price']:,.0f}.",
+        f"- An entire home or apartment costs ${home['average_price']:,.0f} a night on average, "
+        f"a private room ${private['average_price']:,.0f}.",
+        f"- {zero:.0%} of listings show no free nights in the year ahead. That can mean fully booked, or a calendar "
+        "the host has closed, so availability on its own says little about demand.",
+        f"- Among neighbourhoods with at least {MIN_LISTINGS} listings, {hood} ({hood_borough}) has the highest "
+        f"median price, ${hood_row['median_price']:,.0f}.",
     ]
-    for candidate in candidates:
-        try:
-            return ImageFont.truetype(candidate, size)
-        except OSError:
-            continue
-    return ImageFont.load_default()
+    if set(hoods.index.get_level_values("borough")) == {hood_borough}:
+        lines.append(f"- All {len(hoods)} neighbourhoods at the top of that ranking are in {hood_borough}.")
+    small = [f"{name} ({n:,})" for table in (boroughs, rooms) for name, n in table["listings"].items() if n < SMALL_GROUP]
+    if small:
+        lines.append(f"- Few listings, so treat these averages as rough: {', '.join(small)}.")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
-def money(value):
-    return f"${value:,.0f}"
+def main(output_dir=OUTPUT_DIR):
+    output_dir = Path(output_dir)
+    output_dir.mkdir(exist_ok=True)
+    df = load_listings()
 
+    boroughs = summarise(df, "borough", average_reviews_per_month=("reviews_per_month", "mean"))
+    rooms = summarise(df, "room_type", average_minimum_nights=("minimum_nights", "mean"))
+    hoods = top_neighbourhoods(df)
 
-def draw_horizontal_bar_chart(title, subtitle, labels, values, output_path, value_prefix="", value_suffix=""):
-    width, height = 1280, 760
-    image = Image.new("RGB", (width, height), "#f8fbfd")
-    draw = ImageDraw.Draw(image)
+    for table, name in [(boroughs, "borough_summary"), (rooms, "room_type_summary"), (hoods, "top_neighbourhoods_by_price")]:
+        table.to_csv(output_dir / f"{name}.csv", lineterminator="\n")
 
-    title_font = load_font(38, bold=True)
-    subtitle_font = load_font(22)
-    label_font = load_font(22)
-    value_font = load_font(21, bold=True)
-    footer_font = load_font(18)
+    bar_chart("Average price by borough", "Average nightly price in USD.", boroughs["average_price"],
+              output_dir / "average_price_by_borough.png", counts=boroughs["listings"], label="${:,.0f}")
+    bar_chart("Listings by borough", "Listings in the sample.", boroughs["listings"],
+              output_dir / "listings_by_borough.png")
+    bar_chart("Availability by room type", "Average free nights in the year ahead.", rooms["average_availability"],
+              output_dir / "availability_by_room_type.png", counts=rooms["listings"], label="{:,.0f} nights")
+    bar_chart("Average price by room type", "Average nightly price in USD.", rooms["average_price"],
+              output_dir / "average_price_by_room_type.png", counts=rooms["listings"], label="${:,.0f}")
 
-    draw.text((52, 42), title, fill="#172033", font=title_font)
-    draw.text((52, 94), subtitle, fill="#607083", font=subtitle_font)
+    write_insights(df, boroughs, rooms, hoods, output_dir / "insights.md")
 
-    left = 330
-    right = 1120
-    top = 160
-    bottom = 660
-    chart_width = right - left
-    row_count = max(len(labels), 1)
-    row_gap = 18
-    bar_height = max(28, int((bottom - top - row_gap * (row_count - 1)) / row_count))
-    max_value = max(values) if values else 1
-
-    for index, (label, value) in enumerate(zip(labels, values)):
-        y = top + index * (bar_height + row_gap)
-        bar_width = int((value / max_value) * chart_width) if max_value else 0
-
-        draw.rounded_rectangle((left, y, left + chart_width, y + bar_height), radius=8, fill="#e8eef5")
-        draw.rounded_rectangle((left, y, left + bar_width, y + bar_height), radius=8, fill="#0f6fb4")
-
-        clean_label = str(label)
-        if len(clean_label) > 24:
-            clean_label = clean_label[:21] + "..."
-        draw.text((52, y + 3), clean_label, fill="#26364a", font=label_font)
-
-        value_text = f"{value_prefix}{value:,.0f}{value_suffix}"
-        draw.text((left + bar_width + 16, y + 4), value_text, fill="#172033", font=value_font)
-
-    draw.text((52, 706), "Generated from sample Airbnb listing data", fill="#6b7888", font=footer_font)
-    image.save(output_path)
-
-
-def main():
-    OUTPUT_DIR.mkdir(exist_ok=True)
-    df = pd.read_csv(DATA_FILE)
-
-    numeric_columns = [
-        "price",
-        "minimum_nights",
-        "number_of_reviews",
-        "reviews_per_month",
-        "availability_365",
-        "host_listing_count",
-    ]
-    for column in numeric_columns:
-        df[column] = pd.to_numeric(df[column], errors="coerce").fillna(0)
-
-    df = df[(df["price"] > 0) & (df["price"] <= 800)].copy()
-    df["estimated_booked_days"] = 365 - df["availability_365"]
-    df["estimated_market_value"] = df["price"] * df["estimated_booked_days"]
-
-    borough_summary = (
-        df.groupby("borough")
-        .agg(
-            listings=("listing_id", "count"),
-            average_price=("price", "mean"),
-            median_price=("price", "median"),
-            average_availability=("availability_365", "mean"),
-            average_reviews_per_month=("reviews_per_month", "mean"),
-            estimated_market_value=("estimated_market_value", "sum"),
-        )
-        .round(2)
-        .sort_values("listings", ascending=False)
-    )
-
-    room_type_summary = (
-        df.groupby("room_type")
-        .agg(
-            listings=("listing_id", "count"),
-            average_price=("price", "mean"),
-            median_price=("price", "median"),
-            average_availability=("availability_365", "mean"),
-            average_minimum_nights=("minimum_nights", "mean"),
-            estimated_market_value=("estimated_market_value", "sum"),
-        )
-        .round(2)
-        .sort_values("listings", ascending=False)
-    )
-
-    neighbourhood_summary = (
-        df.groupby(["borough", "neighbourhood"])
-        .agg(
-            listings=("listing_id", "count"),
-            median_price=("price", "median"),
-            average_price=("price", "mean"),
-            average_availability=("availability_365", "mean"),
-            average_reviews_per_month=("reviews_per_month", "mean"),
-        )
-        .round(2)
-        .query("listings >= 8")
-        .sort_values(["median_price", "listings"], ascending=[False, False])
-        .head(15)
-    )
-
-    borough_summary.to_csv(OUTPUT_DIR / "borough_summary.csv")
-    room_type_summary.to_csv(OUTPUT_DIR / "room_type_summary.csv")
-    neighbourhood_summary.to_csv(OUTPUT_DIR / "top_neighbourhoods_by_price.csv")
-
-    price_chart = borough_summary.sort_values("average_price", ascending=True)
-    draw_horizontal_bar_chart(
-        "Average Price by Borough",
-        "Average nightly price in USD",
-        price_chart.index.tolist(),
-        price_chart["average_price"].tolist(),
-        OUTPUT_DIR / "average_price_by_borough.png",
-        value_prefix="$",
-    )
-
-    listings_chart = borough_summary.sort_values("listings", ascending=True)
-    draw_horizontal_bar_chart(
-        "Listings by Borough",
-        "Number of listings in the cleaned sample",
-        listings_chart.index.tolist(),
-        listings_chart["listings"].tolist(),
-        OUTPUT_DIR / "listings_by_borough.png",
-    )
-
-    availability_chart = room_type_summary.sort_values("average_availability", ascending=True)
-    draw_horizontal_bar_chart(
-        "Availability by Room Type",
-        "Average available days per year",
-        availability_chart.index.tolist(),
-        availability_chart["average_availability"].tolist(),
-        OUTPUT_DIR / "availability_by_room_type.png",
-        value_suffix=" days",
-    )
-
-    room_price_chart = room_type_summary.sort_values("average_price", ascending=True)
-    draw_horizontal_bar_chart(
-        "Average Price by Room Type",
-        "Average nightly price in USD",
-        room_price_chart.index.tolist(),
-        room_price_chart["average_price"].tolist(),
-        OUTPUT_DIR / "average_price_by_room_type.png",
-        value_prefix="$",
-    )
-
-    most_listings = borough_summary["listings"].idxmax()
-    highest_price = borough_summary["average_price"].idxmax()
-    strongest_room_type = room_type_summary["estimated_market_value"].idxmax()
-    highest_availability = room_type_summary["average_availability"].idxmax()
-    top_neighbourhood = neighbourhood_summary.index[0]
-    top_neighbourhood_row = neighbourhood_summary.iloc[0]
-
-    insights = f"""# Airbnb Market Insights
-
-This project analyzes a cleaned sample of Airbnb listings to compare prices, availability, room types, and neighborhood-level patterns.
-
-## Key Findings
-
-- {most_listings} has the largest number of listings in the sample.
-- {highest_price} has the highest average listing price at {money(borough_summary.loc[highest_price, "average_price"])}.
-- {strongest_room_type} has the strongest estimated market value in this sample.
-- {highest_availability} has the highest average availability, which may indicate more open inventory or lower booking pressure.
-- {top_neighbourhood[1]} in {top_neighbourhood[0]} has the highest median price among neighborhoods with at least 8 listings, at {money(top_neighbourhood_row["median_price"])}.
-
-## Business Interpretation
-
-This type of analysis can help a property host, analyst, or market researcher understand where listings are concentrated, how price differs by area, and how room type affects availability.
-
-## Method Note
-
-Estimated market value is calculated as `price * (365 - availability_365)`. It is not confirmed revenue. It is a simple comparison metric for a portfolio-style analysis.
-"""
-    (OUTPUT_DIR / "insights.md").write_text(insights, encoding="utf-8")
-
-    print("Airbnb market analysis complete.")
-    print(f"Rows analyzed: {len(df):,}")
-    print(f"Output folder: {OUTPUT_DIR}")
+    print(f"Listings analysed: {len(df):,}")
+    print(f"Output folder: {output_dir}")
 
 
 if __name__ == "__main__":
